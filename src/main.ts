@@ -44,7 +44,7 @@ function setup(): DestoryFunc {
 
   const events = initEvents(HTML, BIFM, FVGM, IFQ, IL, PH);
   addEventListeners(events, HTML, BIFM, DL, PH);
-  new ContextMenu(HTML, FVGM, events.appEvents, () => BIFM.mediaKind());
+  const contextMenu = new ContextMenu(HTML, FVGM, events.appEvents);
 
   EBUS.subscribe("downloader-canvas-on-click", (index) => {
     IFQ.currIndex = index;
@@ -97,6 +97,7 @@ function setup(): DestoryFunc {
           EBUS.emit("pf-init", () => { });
         }
       } else {
+        contextMenu.close();
         ["config", "downloader"].forEach(id => events.togglePanelEvent(id, true));
         events.hiddenFullViewGrid();
       }

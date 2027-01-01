@@ -18,6 +18,7 @@ import { SubData } from "../platform/platform";
 import { AnimationControl } from "./animation-control";
 import { AppEventIDInAnimation } from "./event";
 import { MediaKind } from "../utils/media-action";
+import { focusReaderSurface } from "../utils/reader-focus";
 
 type MediaElement = HTMLImageElement | HTMLVideoElement | HTMLUgoiraElement;
 type ViewportAxis = "x" | "y";
@@ -359,7 +360,9 @@ export class BigImageFrameManager {
     if (event && event.target && (event.target as HTMLElement).tagName === "SPAN") return;
     this.visible = false;
     EBUS.emit("bifm-on-hidden");
-    this.html.fullViewGrid.focus();
+    this.root.inert = true;
+    this.html.fullViewGrid.inert = this.html.root.classList.contains("ehvp-root-collapse");
+    focusReaderSurface(this.html.fullViewGrid);
     this.detachMedia();
     this.root.classList.add("big-img-frame-collapse");
     this.renderingElements.forEach(elem => elem.innerHTML = "");
@@ -368,11 +371,14 @@ export class BigImageFrameManager {
   }
 
   show(imf: IMGFetcher) {
+    if (this.html.root.classList.contains("ehvp-root-collapse")) return;
     this.visible = true;
+    this.html.fullViewGrid.inert = true;
+    this.root.inert = false;
     this.currentIndex = imf.index;
     this.intersectingIndexLock = true;
     this.root.classList.remove("big-img-frame-collapse");
-    this.root.focus();
+    focusReaderSurface(this.root);
     this.debouncer.addEvent("TOGGLE-CHILDREN-D", () => (imf.chapterIndex === this.chapterIndex) && this.setNow(imf), 100);
     EBUS.emit("bifm-on-show");
   }
@@ -929,13 +935,14 @@ export class BigImageFrameManager {
     if (!this.visible || this.activeMedia === element) return;
     this.detachMedia();
     this.activeMedia = element;
+    const restoreReaderFocus = () => { if (this.visible) focusReaderSurface(this.root); };
     if (element instanceof HTMLImageElement && element.src.startsWith("blob:")) {
-      this.animationController = new AnimationControl(element, this.html.root);
+      this.animationController = new AnimationControl(element, this.html.root, restoreReaderFocus);
       void this.animationController.init();
     }
     if (element instanceof HTMLVideoElement) {
       if (!this.vidController) {
-        this.vidController = new VideoControl(this.html.root);
+        this.vidController = new VideoControl(this.html.root, restoreReaderFocus);
       }
       this.vidController.attach(element);
     }

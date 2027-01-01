@@ -1,3 +1,4 @@
+import { focusReaderDialog } from "../utils/reader-focus";
 import { DisplayText, IS_MOBILE, saveConf } from "../config";
 import { i18n } from "../utils/i18n";
 import icons from "../utils/icons";
@@ -97,6 +98,7 @@ export function createStyleCustomPanel(root: HTMLElement, onclose?: () => void) 
     }
   });
   root.appendChild(fullPanel);
+  focusReaderDialog(fullPanel, close);
   fullPanel.querySelector(".ehvp-custom-panel-close")!.addEventListener("click", close);
 
   const controlBarContainer = fullPanel.querySelector("#control-bar-example-container")!;

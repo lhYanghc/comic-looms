@@ -1,9 +1,11 @@
+import { focusReaderSurface } from "../utils/reader-focus";
 import { ConfigBooleanType, ConfigTextType, ConfigItem, ConfigItems, ConfigNumberType, ConfigSelectType, defaultConf, resetConf } from "../config";
 import { ADAPTER } from "../platform/adapt";
 import { I18nValue, i18n } from "../utils/i18n";
 import q from "../utils/query-element";
 import relocateElement from "../utils/relocate-element";
 import { Events } from "./event";
+import { MIN_VIDEO_SEEK_SECONDS, MAX_VIDEO_SEEK_SECONDS, normalizeVideoSeekSeconds } from "../utils/media-action";
 
 export class ConfigPanel {
   root: HTMLElement;
@@ -68,6 +70,18 @@ export class ConfigPanel {
         case "number":
           q(`#${item.key}MinusBTN`, this.panel).addEventListener("click", () => events.modNumberConfigEvent(item.key as ConfigNumberType, 'minus'));
           q(`#${item.key}AddBTN`, this.panel).addEventListener("click", () => events.modNumberConfigEvent(item.key as ConfigNumberType, 'add'));
+          if (item.key === "videoSeekSeconds") {
+            const input = q<HTMLInputElement>("#videoSeekSecondsInput", this.panel);
+            input.addEventListener("change", () => events.modNumberConfigEvent("videoSeekSeconds", undefined, input.value.trim() ? Number(input.value) : NaN));
+            input.addEventListener("keydown", event => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                event.stopPropagation();
+                input.blur();
+                focusReaderSurface(this.root.querySelector<HTMLElement>(".big-img-frame:not(.big-img-frame-collapse)") ?? this.root.querySelector<HTMLElement>(".full-view-grid"));
+              }
+            });
+          }
           q(`#${item.key}Input`, this.panel).addEventListener("wheel", (event: WheelEvent) => {
             event.preventDefault();
             if (event.deltaY < 0) {
@@ -151,7 +165,9 @@ function createOption(item: ConfigItem) {
     case "number":
       input = `<span>
                   <button id="${item.key}MinusBTN" class="p-btn" type="button">-</button>
-                  <input id="${item.key}Input" value="${conf[item.key as ConfigNumberType]}" disabled type="text" />
+                  ${item.key === "videoSeekSeconds"
+                    ? `<input id="videoSeekSecondsInput" value="${normalizeVideoSeekSeconds(conf.videoSeekSeconds)}" type="number" min="${MIN_VIDEO_SEEK_SECONDS}" max="${MAX_VIDEO_SEEK_SECONDS}" step="1" />`
+                    : `<input id="${item.key}Input" value="${conf[item.key as ConfigNumberType]}" disabled type="text" />`}
                   <button id="${item.key}AddBTN" class="p-btn" type="button">+</button></span>`;
       break;
     case "select":

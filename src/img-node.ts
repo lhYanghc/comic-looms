@@ -1,8 +1,10 @@
+import type { NodeAction as TweetAction } from "./utils/node-action";
 import EBUS from "./event-bus";
 import { DownloadState } from "./img-fetcher";
 import { Debouncer } from "./utils/debouncer";
 import { resizing } from "./utils/image-resizing";
 import { ADAPTER } from "./platform/adapt";
+import { activeWithin, focusReaderSurface } from "./utils/reader-focus";
 
 export const DEFAULT_THUMBNAIL = "data:image/gif;base64,R0lGODlhAQABAIAAAMLCwgAAACH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==";
 
@@ -47,7 +49,7 @@ export default class ImageNode {
   private debouncer: Debouncer = new Debouncer();
   rect?: Rect;
   tags: Set<string>;
-  actions: NodeAction[] = [];
+  actions: (NodeAction | TweetAction)[] = [];
 
   get originSrc() {
     return this._originSrc;
@@ -125,18 +127,40 @@ export default class ImageNode {
         this.onclick!(event);
       }, { passive: false, capture: false });
     }
-    this.root.addEventListener("mouseleave", () => { this.root!.querySelector(".img-node-actions")?.remove(); });
+    let hovered = false;
+    const hideActions = () => {
+      if (!hovered && !this.root!.querySelector(".img-node-action-x.img-node-action-btn-processing")) {
+        const container = this.root!.querySelector<HTMLElement>(".img-node-actions");
+        // Do not let a keyboard-focused X action disappear along with its hover UI.
+        // Never move focus back from another control after an asynchronous request.
+        const active = container && activeWithin(container);
+        if (active && container!.contains(active)) {
+          focusReaderSurface(this.root!.closest<HTMLElement>(".full-view-grid"));
+        }
+        container?.remove();
+      }
+    };
+    this.root.addEventListener("mouseleave", () => { hovered = false; hideActions(); });
+    this.root.addEventListener("action-visual-settled", hideActions);
     this.root.addEventListener("mouseenter", () => {
+      hovered = true;
       if (this.actions.length === 0) return;
       if (this.root!.querySelector(".img-node-actions")) return;
       const actionContainer = document.createElement("div");
       actionContainer.classList.add("img-node-actions");
       for (const action of this.actions) {
         const actionElem = action.createButton();
+        const xAction = "id" in action && (action.id === "x-toggle-like" || action.id === "x-toggle-bookmark");
+        actionElem.addEventListener("mousedown", ev => { if (ev.button === 0) ev.preventDefault(); });
         actionElem.addEventListener("click", (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
-          action.run(this, actionElem);
+          // Restore before the action disables its button, not after the network or animation finishes.
+          if (xAction || ev.detail > 0) focusReaderSurface(this.root!.closest<HTMLElement>(".full-view-grid"));
+          void action.run(this, actionElem).catch(error => {
+            actionElem.classList.add("img-node-action-btn-error");
+            EBUS.emit("notify-message", "error", String(error));
+          });
         }, { passive: false, capture: true });
         actionContainer.appendChild(actionElem);
       }

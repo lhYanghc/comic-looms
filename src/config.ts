@@ -1,6 +1,7 @@
 import { GM_getValue, GM_setValue } from "./gm";
 import { AppEventIDInBigImgFrame, AppEventIDInFullViewGrid, AppEventIDInMain } from "./ui/event";
 import { i18n } from "./utils/i18n";
+import { DEFAULT_VIDEO_SEEK_SECONDS, normalizeVideoSeekSeconds } from "./utils/media-action";
 import { b64EncodeUnicode, uuid } from "./utils/random";
 
 export const IS_MOBILE = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(navigator.userAgent);
@@ -90,6 +91,8 @@ export type Config = {
   muted?: boolean,
   /** Video volume, min 0, max 100 */
   volume?: number,
+  /** Jump length for video seek actions, in seconds. */
+  videoSeekSeconds: number,
   paginationIMGCount: number,
   hitomiFormat: "auto" | "jxl" | "avif" | "webp",
   /** Automatically open after the page is loaded */
@@ -179,6 +182,7 @@ export function defaultConf(): Config {
     keyboards: { inBigImageMode: {}, inFullViewGrid: {}, inMain: {} },
     muted: false,
     volume: 50,
+    videoSeekSeconds: DEFAULT_VIDEO_SEEK_SECONDS,
     paginationIMGCount: 1,
     hitomiFormat: "auto",
     autoOpen: false,
@@ -286,6 +290,11 @@ function confHealthCheck(cf: Config): Config {
       }
     }
   });
+  const seekSeconds = normalizeVideoSeekSeconds(cf.videoSeekSeconds);
+  if (cf.videoSeekSeconds !== seekSeconds) {
+    cf.videoSeekSeconds = seekSeconds;
+    changed = true;
+  }
   // check enum
   if (!["pagination", "continuous", "horizontal"].includes(cf.readMode)) {
     cf.readMode = "pagination";
@@ -377,6 +386,7 @@ export type ConfigNumberType = "colCount"
   | "paginationIMGCount"
   | "scrollingDelta"
   | "scrollingSpeed"
+  | "videoSeekSeconds"
   ;
 export type ConfigBooleanType = "fetchOriginal"
   | "autoLoad"
@@ -437,6 +447,7 @@ export const ConfigItems: ConfigItem[] = [
   { key: "autoPageSpeed", typ: "number" },
   { key: "scrollingDelta", typ: "number" },
   { key: "scrollingSpeed", typ: "number" },
+  { key: "videoSeekSeconds", typ: "number" },
   { key: "fetchOriginal", typ: "boolean", gridColumnRange: [1, 6] },
   { key: "autoLoad", typ: "boolean", gridColumnRange: [6, 11] },
   { key: "reversePages", typ: "boolean", gridColumnRange: [1, 6] },

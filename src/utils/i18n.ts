@@ -180,6 +180,18 @@ const i18nData = {
     '페이지 넘김 모드에서 자동 페이지 넘김 속도는 몇 초 후에 자동으로 페이지가 넘어갈지를 의미합니다.<br>연속 읽기 모드에서 자동 페이지 넘김 속도는 자동 스크롤 속도를 의미합니다.',
     'En el modo de lectura por paginación, la velocidad de página automática indica cuántos segundos toma cambiar la página automáticamente.<br>En el modo de lectura continua, la velocidad de página automática indica la velocidad de desplazamiento.'
   ],
+  videoSeekSeconds: [
+    "Video seek (seconds)",
+    "视频快进/快退秒数",
+    "동영상 탐색 시간 (초)",
+    "Salto de vídeo (segundos)",
+  ],
+  videoSeekSecondsTooltip: [
+    "Seconds per video seek, from 1 to 300. Animation seek and frame stepping are unchanged.",
+    "每次视频快进或快退的秒数，范围 1–300。动图跳转和逐帧操作不变。",
+    "동영상 탐색 시간(1~300초). 애니메이션 및 프레임 이동은 변경되지 않습니다.",
+    "Segundos por salto de vídeo, de 1 a 300. La animación y el avance por fotogramas no cambian.",
+  ],
   scrollingDelta: [
     'Scrolling Delta',
     '滚动距离',
@@ -1182,6 +1194,8 @@ Reporta problemas aquí: <a target='_blank' href='https://github.com/MapoMagpie/
 type I18nKeys = keyof (typeof i18nData);
 
 const kbInFullViewGridData: Record<AppEventIDInFullViewGrid | AppEventIDInBigImgFrame | AppEventIDInAnimation | AppEventIDInMain, Langs> = {
+  'x-toggle-like': ['X only: Toggle like', '仅 X：喜欢／取消喜欢', 'X: 좋아요 전환', 'Solo X: alternar Me gusta'],
+  'x-toggle-bookmark': ['X only: Toggle bookmark', '仅 X：书签／取消书签', 'X: 북마크 전환', 'Solo X: alternar marcador'],
   'open-full-view-grid': [
     'Enter Read Mode',
     '进入阅读模式',
@@ -1261,8 +1275,8 @@ const kbInFullViewGridData: Record<AppEventIDInFullViewGrid | AppEventIDInBigImg
     'Alternar reproducción automática'
   ],
   'video-play-pause': ["Media: Play / Pause", "媒体：播放 / 暂停", "미디어: 재생 / 일시정지", "Medios: reproducir / pausar"],
-  'video-seek-backward': ["Media: Back 5s (animation: 10% frames)", "媒体：后退 5 秒（动图：10% 帧数）", "미디어: 5초 뒤로 (움짤: 프레임 10%)", "Medios: retroceder 5 s (animación: 10% de fotogramas)"],
-  'video-seek-forward': ["Media: Forward 5s (animation: 10% frames)", "媒体：前进 5 秒（动图：10% 帧数）", "미디어: 5초 앞으로 (움짤: 프레임 10%)", "Medios: avanzar 5 s (animación: 10% de fotogramas)"],
+  'video-seek-backward': ["Media: Seek backward (animation: 10% frames)", "媒体：后退（动图：10% 帧数）", "미디어: 뒤로 (움짤: 프레임 10%)", "Medios: retroceder (animación: 10% de fotogramas)"],
+  'video-seek-forward': ["Media: Seek forward (animation: 10% frames)", "媒体：前进（动图：10% 帧数）", "미디어: 앞으로 (움짤: 프레임 10%)", "Medios: avanzar (animación: 10% de fotogramas)"],
   'video-frame-prev': ["Media: Previous frame (video: approx. 1/30s)", "媒体：上一帧（视频：近似 1/30 秒）", "미디어: 이전 프레임 (동영상: 약 1/30초)", "Medios: fotograma anterior (vídeo: aprox. 1/30 s)"],
   'video-frame-next': ["Media: Next frame (video: approx. 1/30s)", "媒体：下一帧（视频：近似 1/30 秒）", "미디어: 다음 프레임 (동영상: 약 1/30초)", "Medios: fotograma siguiente (vídeo: aprox. 1/30 s)"],
   'video-mute': ["Video: Toggle mute", "视频：静音切换", "동영상: 음소거 전환", "Vídeo: alternar silencio"],

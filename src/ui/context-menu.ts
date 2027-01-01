@@ -1,19 +1,20 @@
+import { activeWithin, focusReaderSurface } from "../utils/reader-focus";
+import { isXShortcutEnabled } from "../utils/x-shortcuts";
 import EBUS from "../event-bus";
 import { i18n } from "../utils/i18n";
-import { MediaKind, supportsMediaAction } from "../utils/media-action";
 import q from "../utils/query-element";
-import { AppEventDesc, AppEventIDInAnimation, AppEventIDInBigImgFrame, AppEventIDInFullViewGrid, AppEvents } from "./event";
+import { AppEventDesc, AppEventIDInBigImgFrame, AppEventIDInFullViewGrid, AppEvents } from "./event";
 import { FullViewGridManager } from "./full-view-grid-manager";
 import { Elements } from "./html";
 
-type VisibleMode = "alway" | "onBig" | "onGrid" | "onMedia";
+type VisibleMode = "alway" | "onBig" | "onGrid";
 
 class MenuItem {
-  id: AppEventIDInBigImgFrame | AppEventIDInFullViewGrid | AppEventIDInAnimation;
+  id: AppEventIDInBigImgFrame | AppEventIDInFullViewGrid;
   desc: AppEventDesc;
   visible: VisibleMode;
   closeAfter: boolean;
-  constructor(id: AppEventIDInBigImgFrame | AppEventIDInFullViewGrid | AppEventIDInAnimation, desc: AppEventDesc, visible: VisibleMode, closeAfter: boolean) {
+  constructor(id: AppEventIDInBigImgFrame | AppEventIDInFullViewGrid, desc: AppEventDesc, visible: VisibleMode, closeAfter: boolean) {
     this.id = id;
     this.visible = visible;
     this.desc = desc;
@@ -29,11 +30,20 @@ export class ContextMenu {
   getTarget: (x: number, y: number) => HTMLElement | undefined;
   isBigMode: () => boolean;
   pointerDownListener: (evt: MouseEvent) => void;
-  mediaKind: () => MediaKind;
-  constructor(html: Elements, fvgm: FullViewGridManager, events: AppEvents, mediaKind: () => MediaKind) {
+  keyDownListener: (evt: KeyboardEvent) => void;
+  private restoreReader: () => void;
+  constructor(html: Elements, fvgm: FullViewGridManager, events: AppEvents) {
     this.root = html.root;
+    this.restoreReader = () => focusReaderSurface(this.isBigMode() ? html.bigImageFrame : html.fullViewGrid);
+    this.keyDownListener = event => {
+      if (!this.menu || event.key !== "Escape") return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      this.close(); this.restoreReader();
+    };
+    EBUS.subscribe("bifm-on-hidden", () => this.close());
     // this.events = events;
     html.root.addEventListener("contextmenu", (event) => {
+      if (this.root.classList.contains("ehvp-root-collapse") || this.root.querySelector(".ehvp-full-panel")) return;
       if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
       event.preventDefault();
       if (!this.scrolled) {
@@ -56,7 +66,6 @@ export class ContextMenu {
       }
     };
     this.isBigMode = () => !html.bigImageFrame.classList.contains("big-img-frame-collapse");
-    this.mediaKind = mediaKind;
     this.items = [];
     const inBigList: [AppEventIDInBigImgFrame, VisibleMode, boolean][] = [
       ["exit-big-image-mode", "onBig", true],
@@ -69,17 +78,9 @@ export class ContextMenu {
       ["step-image-next", "onBig", false],
     ];
     inBigList.forEach(([id, hideOnBigMode, closeAfter]) => this.items.push(new MenuItem(id, events.inBigImageMode[id], hideOnBigMode, closeAfter)));
-    const inAnimation: [AppEventIDInAnimation, VisibleMode, boolean][] = [
-      ["video-play-pause", "onMedia", false],
-      ["video-seek-backward", "onMedia", false],
-      ["video-seek-forward", "onMedia", false],
-      ["video-frame-prev", "onMedia", false],
-      ["video-frame-next", "onMedia", false],
-      ["video-mute", "onMedia", false],
-      ["video-volume-up", "onMedia", false],
-      ["video-volume-down", "onMedia", false],
-    ];
-    inAnimation.forEach(([id, hideOnBigMode, closeAfter]) => this.items.push(new MenuItem(id, events.inAnimation[id], hideOnBigMode, closeAfter)));
+    if (isXShortcutEnabled(location.hostname, false, false)) {
+      this.items.push(new MenuItem("x-toggle-like", events.inFullViewGrid["x-toggle-like"], "onBig", true));
+    }
     const inGridList: [AppEventIDInFullViewGrid, VisibleMode, boolean][] = [
       ["open-big-image-mode", "onGrid", true],
       ["open-in-new-tab", "onGrid", true],
@@ -108,6 +109,7 @@ export class ContextMenu {
     const target = this.getTarget(event.clientX, event.clientY);
     this.menu = this.create(new MouseEvent("contextmenu", { relatedTarget: target, clientX: event.clientX, clientY: event.clientY }));
     this.root.appendChild(this.menu);
+    this.restoreReader();
     const [w, h] = [this.menu.offsetWidth, this.menu.offsetHeight];
     let top = event.clientY - (h / 2);
     top = Math.max(0, top);
@@ -118,12 +120,14 @@ export class ContextMenu {
     this.menu.style.top = top + "px";
     this.menu.style.left = left + "px";
     document.addEventListener('pointerdown', this.pointerDownListener);
+    document.addEventListener('keydown', this.keyDownListener, true);
   }
 
   close() {
     this.menu?.remove();
     this.menu = undefined;
     document.removeEventListener('pointerdown', this.pointerDownListener);
+    document.removeEventListener('keydown', this.keyDownListener, true);
   }
 
   private create(mev: MouseEvent): HTMLElement {
@@ -142,7 +146,6 @@ export class ContextMenu {
         case "alway": return true;
         case "onBig": return isBigMode;
         case "onGrid": return !isBigMode;
-        case "onMedia": return isBigMode && supportsMediaAction(this.mediaKind(), item.id);
       }
     }).map<HTMLElement>(item => {
       const elem = document.createElement("div");
@@ -158,14 +161,20 @@ export class ContextMenu {
         const textContent = i18n.keyboard[item.id].get();
         tooltip.textContent = textContent.replace(/\s*\(.*?\)/, "") + addition;
       });
-      elem.addEventListener("click", () => {
+      elem.addEventListener("mousedown", event => { if (event.button === 0) event.preventDefault(); });
+      elem.addEventListener("click", event => {
         item.desc.cb(mev);
         if (item.closeAfter) this.close();
+        if (event.detail > 0) this.restoreReader();
       });
       return elem;
     });
     q(".ehvp-context-menu-grid", div).append(...items);
-    div.addEventListener("mouseleave", () => this.close());
+    div.addEventListener("mouseleave", () => {
+      const active = activeWithin(div);
+      const hadFocus = !!active && div.contains(active);
+      this.close(); if (hadFocus) this.restoreReader();
+    });
     return div;
   }
 

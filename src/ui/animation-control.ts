@@ -1,6 +1,7 @@
 import { i18n } from "../utils/i18n";
 import { clamp } from "../utils/media-action";
 import { AppEventIDInAnimation } from "./event";
+import { activeWithin, keepReaderFocusOnMouse } from "../utils/reader-focus";
 
 // ImageDecoder is not yet included in every TypeScript DOM library.
 interface DecodedImage extends VideoFrame { duration: number | null; }
@@ -23,6 +24,8 @@ export class AnimationControl {
   private decoder?: Decoder;
   private canvas?: HTMLCanvasElement;
   private bar?: HTMLDivElement;
+  private barLayoutObserver?: ResizeObserver;
+  private barPositionObserver?: MutationObserver;
   private button?: HTMLButtonElement;
   private progress?: HTMLInputElement;
   private label?: HTMLSpanElement;
@@ -38,7 +41,7 @@ export class AnimationControl {
   private src: string;
   private root: HTMLElement;
 
-  constructor(img: HTMLImageElement, root: HTMLElement) {
+  constructor(img: HTMLImageElement, root: HTMLElement, private restoreReaderFocus: () => void) {
     this.img = img;
     this.root = root;
     this.src = img.src;
@@ -111,6 +114,7 @@ export class AnimationControl {
     button.title = i18n.keyboard["video-play-pause"].get();
     button.setAttribute("aria-label", button.title);
     button.addEventListener("click", () => this.action("video-play-pause"));
+    keepReaderFocusOnMouse(button, this.restoreReaderFocus);
     const progress = this.progress = document.createElement("input");
     progress.type = "range";
     progress.min = "0";
@@ -118,12 +122,36 @@ export class AnimationControl {
     progress.step = "1";
     progress.setAttribute("aria-label", "Animation frame");
     progress.addEventListener("input", () => this.seek(Number(progress.value)));
+    // Preserve native keyboard scrubbing, but return to the reader after a pointer drag.
+    progress.addEventListener("pointerup", this.restoreReaderFocus);
+    progress.addEventListener("click", event => { if (event.detail > 0) this.restoreReaderFocus(); });
     this.label = document.createElement("span");
     bar.append(button, progress, this.label);
     for (const name of ["click", "dblclick", "pointerdown", "mousedown", "wheel", "keydown"]) {
       bar.addEventListener(name, event => event.stopPropagation());
     }
     this.root.append(bar);
+    const helper = this.root.querySelector<HTMLElement>("#p-helper");
+    const toolbar = helper?.querySelector<HTMLElement>("#b-main");
+    if (helper && toolbar) {
+      const position = () => {
+        bar.style.bottom = "16px";
+        const a = bar.getBoundingClientRect(), h = toolbar.getBoundingClientRect();
+        if (a.left < h.right && a.right > h.left && a.top < h.bottom && a.bottom > h.top) {
+          bar.style.bottom = Math.max(16, window.innerHeight - h.top + 8) + "px";
+        }
+      };
+      if (typeof ResizeObserver !== "undefined") {
+        this.barLayoutObserver = new ResizeObserver(position);
+        this.barLayoutObserver.observe(toolbar);
+      }
+      if (typeof MutationObserver !== "undefined") {
+        this.barPositionObserver = new MutationObserver(position);
+        this.barPositionObserver.observe(helper, { attributes: true, subtree: true, attributeFilter: ["style", "hidden", "class"] });
+      }
+      window.addEventListener("resize", position, { signal: this.abort.signal });
+      position();
+    }
     this.render();
   }
 
@@ -194,6 +222,10 @@ export class AnimationControl {
     this.decoder?.close();
     this.decoder = undefined;
     this.canvas?.remove();
+    this.barLayoutObserver?.disconnect();
+    this.barPositionObserver?.disconnect();
+    const active = this.bar && activeWithin(this.bar);
+    if (active && this.bar?.contains(active)) this.restoreReaderFocus();
     this.bar?.remove();
     this.img.style.display = this.display;
   }

@@ -586,6 +586,17 @@ export function styleCSS() {
 .p-config input {
   cursor: ns-resize;
 }
+#videoSeekSecondsInput {
+  width: 4em;
+  cursor: text;
+  text-align: center;
+  appearance: textfield;
+}
+#videoSeekSecondsInput::-webkit-inner-spin-button,
+#videoSeekSecondsInput::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
 .p-downloader {
   display: flex;
   flex-direction: column;
@@ -628,6 +639,7 @@ export function styleCSS() {
 }
 .ehvp-root-collapse .img-land,
 .big-img-frame-collapse .img-land,
+.ehvp-root-collapse .ehvp-context-menu,
 .ehvp-root-collapse .ehvp-message-box,
 .ehvp-root-collapse .p-panel
  {

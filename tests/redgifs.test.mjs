@@ -9,7 +9,7 @@ import { parseHTML } from 'linkedom';
 // A VM keeps each test's route, token cache and timers isolated.
 function source(path) {
  const input = fs.readFileSync(new URL('../src/' + path, import.meta.url), 'utf8');
- return ts.transpileModule(input.replace(/^import .*;\n/gm, '').replace(/export default /g, '').replace(/export /g, ''), {
+ return ts.transpileModule(input.replace(/^import .*;\r?\n/gm, '').replace(/export default /g, '').replace(/export /g, ''), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
  }).outputText;
 }

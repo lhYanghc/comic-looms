@@ -1,3 +1,4 @@
+import { focusReaderSurface, keepReaderFocusOnMouse } from "../utils/reader-focus";
 import { saveConf } from "../config";
 import { Downloader } from "../download/downloader";
 import { dragElement, dragElementWithLine } from "../utils/drag-element";
@@ -32,8 +33,8 @@ export function createHTML(filter: Filter) {
     <div class="page-loading-text border-ani">Loading...</div>
 </div>
 <div id="message-box" class="ehvp-message-box"></div>
-<div id="full-view-grid" class="full-view-grid" tabindex="6"></div>
-<div id="big-img-frame" class="big-img-frame big-img-frame-collapse" tabindex="7">
+<div id="full-view-grid" class="full-view-grid" tabindex="6" inert></div>
+<div id="big-img-frame" class="big-img-frame big-img-frame-collapse" tabindex="7" inert>
    <a id="img-land-left" class="img-land img-land-left"></a>
    <a id="img-land-right" class="img-land img-land-right"></a>
 </div>
@@ -142,11 +143,6 @@ export function addEventListeners(events: Events, HTML: Elements, BIFM: BigImage
     if (ADAPTER.conf.autoCollapsePanel && !panel.classList.contains("p-panel-large")) {
       events.collapsePanelEvent(panel, panel.id);
     }
-    if (BIFM.visible) {
-      HTML.bigImageFrame.focus();
-    } else {
-      HTML.fullViewGrid.focus();
-    }
   }
   Object.entries(panelElements).forEach(([key, elements]) => {
     elements.panel.addEventListener("mouseleave", () => collapsePanel(elements.panel));
@@ -156,6 +152,9 @@ export function addEventListeners(events: Events, HTML: Elements, BIFM: BigImage
       elements.cb?.()
     });
   })
+
+  const restoreReader = () => focusReaderSurface(BIFM.visible ? HTML.bigImageFrame : HTML.fullViewGrid);
+  keepReaderFocusOnMouse(q("#b-main", HTML.pageHelper), restoreReader);
 
   let hovering = false;
   HTML.pageHelper.addEventListener("mouseover", () => {

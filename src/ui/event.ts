@@ -1,4 +1,4 @@
-import { ConfigBooleanType, ConfigTextType, ConfigNumberType, ConfigSelectType, ReadMode, saveConf } from "../config";
+import { ConfigBooleanType, ConfigTextType, ConfigNumberType, ConfigSelectType, ReadMode, getSiteConfig, saveConf } from "../config";
 import EBUS from "../event-bus";
 import { IMGFetcherQueue } from "../fetcher-queue";
 import { IdleLoader } from "../idle-loader";
@@ -17,11 +17,13 @@ import { createActionCustomPanel } from "./actions-custom";
 import { ADAPTER } from "../platform/adapt";
 import icons from "../utils/icons";
 import { FullViewGridManager } from "./full-view-grid-manager";
-import { supportsMediaAction } from "../utils/media-action";
+import { isXShortcutEnabled, xShortcutDefaults } from "../utils/x-shortcuts";
+import { normalizeVideoSeekSeconds, supportsMediaAction } from "../utils/media-action";
+import { activeWithin, focusReaderSurface } from "../utils/reader-focus";
 
 export type Events = ReturnType<typeof initEvents>;
 
-export type AppEventIDInBigImgFrame = "step-image-prev"
+export type AppEventIDInBigImgFrame = AppEventIDInAnimation | "step-image-prev"
   | "step-image-next"
   | "exit-big-image-mode"
   | "step-to-first-image"
@@ -39,6 +41,8 @@ export type AppEventIDInBigImgFrame = "step-image-prev"
   | "go-prev-chapter"
   | "go-next-chapter";
 export type AppEventIDInFullViewGrid = "open-big-image-mode"
+  | "x-toggle-like"
+  | "x-toggle-bookmark"
   | "open-in-new-tab"
   | "cherry-pick-select"
   | "cherry-pick-select-range"
@@ -89,6 +93,25 @@ export class AppEventDesc {
 export function initEvents(HTML: Elements, BIFM: BigImageFrameManager, FVGM: FullViewGridManager, IFQ: IMGFetcherQueue, IL: IdleLoader, PH: PageHelper) {
   // modify config
   function modNumberConfigEvent(key: ConfigNumberType, data?: "add" | "minus", value?: number, siteName?: string) {
+    if (key === "videoSeekSeconds") {
+      const name = siteName ?? ADAPTER.conf.selectedSiteNameConfig;
+      const current = normalizeVideoSeekSeconds(name ? ADAPTER.conf.videoSeekSeconds : ADAPTER.globalConf.videoSeekSeconds);
+      const requested = data ? current + (data === "add" ? 1 : -1) : typeof value === "number" && Number.isFinite(value) ? value : current;
+      const seconds = normalizeVideoSeekSeconds(requested);
+      if (name) {
+        ADAPTER.siteConf = { ...ADAPTER.siteConf, videoSeekSeconds: seconds };
+        if (ADAPTER.conf === ADAPTER.globalConf) ADAPTER.conf = { ...ADAPTER.conf };
+        ADAPTER.conf.videoSeekSeconds = seconds;
+      } else {
+        ADAPTER.globalConf.videoSeekSeconds = seconds;
+        const override = ADAPTER.matcher ? getSiteConfig(ADAPTER.matcher.name).videoSeekSeconds : undefined;
+        if (override !== undefined && ADAPTER.conf === ADAPTER.globalConf) ADAPTER.conf = { ...ADAPTER.conf };
+        ADAPTER.conf.videoSeekSeconds = override === undefined ? seconds : normalizeVideoSeekSeconds(override);
+      }
+      q<HTMLInputElement>("#videoSeekSecondsInput", HTML.config.panel).value = String(seconds);
+      saveConf({ videoSeekSeconds: seconds }, name);
+      return;
+    }
     if (!value) {
       const range = {
         colCount: [1, 12],
@@ -228,7 +251,11 @@ export function initEvents(HTML: Elements, BIFM: BigImageFrameManager, FVGM: Ful
     if (id) {
       abortMouseleavePanelEvent(id);
     }
-    const timeoutId = window.setTimeout(() => target.classList.add("p-collapse"), 100);
+    const timeoutId = window.setTimeout(() => {
+      const active = activeWithin(HTML.root);
+      if (active && target.contains(active)) focusReaderSurface(BIFM.visible ? HTML.bigImageFrame : HTML.fullViewGrid);
+      target.classList.add("p-collapse");
+    }, 100);
     if (id) {
       cancelIDContext[id] = timeoutId;
     }
@@ -268,11 +295,14 @@ export function initEvents(HTML: Elements, BIFM: BigImageFrameManager, FVGM: Ful
   const bodyOverflow = document.body.style.overflow;
   function showFullViewGrid() {
     HTML.root.classList.remove("ehvp-root-collapse");
+    HTML.entryBTN.setAttribute("data-stage", "open");
+    HTML.fullViewGrid.inert = BIFM.visible;
+    HTML.bigImageFrame.inert = !BIFM.visible;
     if (BIFM.visible) {
-      BIFM.root.focus();
+      focusReaderSurface(BIFM.root);
       PH.minify("bigImageFrame");
     } else {
-      HTML.fullViewGrid.focus();
+      focusReaderSurface(HTML.fullViewGrid);
       PH.minify("fullViewGrid");
     }
     document.body.style.overflow = "hidden";
@@ -282,18 +312,17 @@ export function initEvents(HTML: Elements, BIFM: BigImageFrameManager, FVGM: Ful
   function hiddenFullViewGrid() {
     PH.minify("exit");
     HTML.entryBTN.setAttribute("data-stage", "exit");
+    const active = activeWithin(HTML.root);
+    if (active instanceof HTMLElement && HTML.root.contains(active)) active.blur();
+    HTML.fullViewGrid.inert = true;
+    HTML.bigImageFrame.inert = true;
     HTML.root.classList.add("ehvp-root-collapse");
-    if (BIFM.visible) {
-      BIFM.root.blur();
-    } else {
-      HTML.fullViewGrid.blur();
-    }
     document.body.style.overflow = bodyOverflow;
     // document.body.focus();
   }
 
   function initAppEvents(): AppEvents {
-    const inBigImageMode: Record<AppEventIDInBigImgFrame, AppEventDesc> = {
+    const inBigImageMode: Record<Exclude<AppEventIDInBigImgFrame, AppEventIDInAnimation>, AppEventDesc> = {
       "exit-big-image-mode": new AppEventDesc(
         ["escape", "enter"],
         icons.exitIcon,
@@ -408,11 +437,11 @@ export function initEvents(HTML: Elements, BIFM: BigImageFrameManager, FVGM: Ful
         () => BIFM.mediaAction("video-play-pause"), true,
       ),
       "video-seek-backward": new AppEventDesc(
-        ["j"], "−5s",
+        ["j", "shift+arrowleft"], "−s",
         () => BIFM.mediaAction("video-seek-backward"), true,
       ),
       "video-seek-forward": new AppEventDesc(
-        ["l"], "+5s",
+        ["l", "shift+arrowright"], "+s",
         () => BIFM.mediaAction("video-seek-forward"), true,
       ),
       "video-frame-prev": new AppEventDesc(
@@ -428,15 +457,17 @@ export function initEvents(HTML: Elements, BIFM: BigImageFrameManager, FVGM: Ful
         () => BIFM.mediaAction("video-mute"), true,
       ),
       "video-volume-up": new AppEventDesc(
-        ["o"], "VOL+",
+        ["o", "shift+arrowup"], "VOL+",
         () => BIFM.mediaAction("video-volume-up"), true,
       ),
       "video-volume-down": new AppEventDesc(
-        ["i"], "VOL-",
+        ["i", "shift+arrowdown"], "VOL-",
         () => BIFM.mediaAction("video-volume-down"), true,
       ),
     };
     const inFullViewGrid: Record<AppEventIDInFullViewGrid, AppEventDesc> = {
+      "x-toggle-like": new AppEventDesc(xShortcutDefaults["x-toggle-like"], "♥", () => runXAction("x-toggle-like")),
+      "x-toggle-bookmark": new AppEventDesc(xShortcutDefaults["x-toggle-bookmark"], "🔖", () => runXAction("x-toggle-bookmark")),
       "open-big-image-mode": new AppEventDesc(
         ["enter"],
         icons.imageIcon,
@@ -619,7 +650,7 @@ export function initEvents(HTML: Elements, BIFM: BigImageFrameManager, FVGM: Ful
           EBUS.emit("start-download", () => PH.minify("exit", false));
         }, true),
     };
-    return { inBigImageMode, inFullViewGrid, inAnimation, inMain }
+    return { inBigImageMode: { ...inBigImageMode, ...inAnimation }, inFullViewGrid, inAnimation, inMain }
   }
   const appEvents = initAppEvents();
 
@@ -627,9 +658,10 @@ export function initEvents(HTML: Elements, BIFM: BigImageFrameManager, FVGM: Ful
   let numberRecord: number[] | null = null;
 
   function bigImageFrameKeyBoardEvent(event: KeyboardEvent | MouseEvent) {
-    if (HTML.bigImageFrame.classList.contains("big-img-frame-collapse")) return;
+    if (HTML.root.classList.contains("ehvp-root-collapse") || HTML.root.querySelector(".ehvp-full-panel") || HTML.bigImageFrame.classList.contains("big-img-frame-collapse")) return;
     const target = event.composedPath().find(item => item instanceof HTMLElement) as HTMLElement | undefined;
     if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+    if (runXShortcut(event)) return;
     const key = parseKey(event);
     const found = Object.entries(appEvents.inBigImageMode).filter(entry => !entry[1].noKeyboard).find(([id, desc]) => {
       if (id.startsWith("video-") && !supportsMediaAction(BIFM.mediaKind(), id)) return false;
@@ -643,9 +675,12 @@ export function initEvents(HTML: Elements, BIFM: BigImageFrameManager, FVGM: Ful
   }
 
   function fullViewGridKeyBoardEvent(event: KeyboardEvent | MouseEvent) {
-    if (HTML.root.classList.contains("ehvp-root-collapse")) return;
+    if (HTML.root.classList.contains("ehvp-root-collapse") || HTML.root.querySelector(".ehvp-full-panel") || BIFM.visible) return;
+    const target = event.composedPath().find(item => item instanceof HTMLElement) as HTMLElement | undefined;
+    const editing = !!target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
     const key = parseKey(event);
-    const found = Object.entries(appEvents.inFullViewGrid).filter(entry => !entry[1].noKeyboard).find(([id, desc]) => {
+    const found = Object.entries(appEvents.inFullViewGrid).filter(([id, desc]) => !desc.noKeyboard &&
+      (!id.startsWith("x-toggle-") || (!BIFM.visible && isXShortcutEnabled(location.hostname, editing, event instanceof KeyboardEvent && event.repeat)))).find(([id, desc]) => {
       const override = ADAPTER.conf.keyboards.inFullViewGrid[id as AppEventIDInFullViewGrid];
       return ((override !== undefined && override.length > 0) ? override.includes(key) : desc.defaultKeys.includes(key));
     });
@@ -659,8 +694,35 @@ export function initEvents(HTML: Elements, BIFM: BigImageFrameManager, FVGM: Ful
     }
   }
 
+  function runXShortcut(event: KeyboardEvent | MouseEvent): boolean {
+    const target = event.composedPath().find(item => item instanceof HTMLElement) as HTMLElement | undefined;
+    const editing = !!target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
+    if (!isXShortcutEnabled(location.hostname, editing, event instanceof KeyboardEvent && event.repeat)) return false;
+    const key = parseKey(event);
+    for (const id of ["x-toggle-like", "x-toggle-bookmark"] as const) {
+      const override = ADAPTER.conf.keyboards.inFullViewGrid[id];
+      if (!(override?.length ? override : xShortcutDefaults[id]).includes(key)) continue;
+      event.preventDefault();
+      runXAction(id);
+      return true;
+    }
+    return false;
+  }
+
+  function runXAction(id: "x-toggle-like" | "x-toggle-bookmark") {
+    if (!isXShortcutEnabled(location.hostname, false, false)) return;
+    const hovered = HTML.fullViewGrid.querySelector(".img-node:hover");
+    const focused = (HTML.root.getRootNode() as ShadowRoot).activeElement?.closest(".img-node");
+    const element = hovered ?? focused;
+    const node = BIFM.visible ? IFQ[BIFM.currentIndex]?.node : element ? IFQ.find(imf => imf.node.root === element)?.node : IFQ[IFQ.currIndex]?.node;
+    const action = node?.actions.find(action => "id" in action && action.id === id);
+    if (!node || !action || !("id" in action)) return;
+    focusReaderSurface(BIFM.visible ? HTML.bigImageFrame : HTML.fullViewGrid);
+    void action.run(node).catch(error => EBUS.emit("notify-message", "error", String(error)));
+  }
+
   function keyboardEvent(event: KeyboardEvent | MouseEvent) {
-    if (!HTML.root.classList.contains("ehvp-root-collapse")) return;
+    if (!HTML.root.classList.contains("ehvp-root-collapse") || HTML.root.querySelector(".ehvp-full-panel")) return;
     if (!HTML.bigImageFrame.classList.contains("big-img-frame-collapse")) return;
     const key = parseKey(event);
     const found = Object.entries(appEvents.inMain).filter(entry => !entry[1].noKeyboard).find(([id, desc]) => {
@@ -674,7 +736,7 @@ export function initEvents(HTML: Elements, BIFM: BigImageFrameManager, FVGM: Ful
   }
 
   function focus() {
-    BIFM.visible ? HTML.bigImageFrame.focus() : HTML.fullViewGrid.focus();
+    focusReaderSurface(BIFM.visible ? HTML.bigImageFrame : HTML.fullViewGrid);
   }
 
   function showHelpGuideEvent() {

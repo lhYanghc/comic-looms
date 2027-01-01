@@ -1,3 +1,4 @@
+import { focusReaderDialog } from "../utils/reader-focus";
 import { SiteProfile, getSiteConfig, saveConf } from "../config";
 import { ADAPTER } from "../platform/adapt";
 import { i18n } from "../utils/i18n";
@@ -78,6 +79,7 @@ export default function createSiteProfilePanel(root: HTMLElement, onclose?: () =
     }
   });
   root.appendChild(fullPanel);
+  focusReaderDialog(fullPanel, close);
   fullPanel.querySelector(".ehvp-custom-panel-close")!.addEventListener("click", close);
 
   matchers.forEach(matcher => {

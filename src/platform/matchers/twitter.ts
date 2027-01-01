@@ -1,11 +1,22 @@
 import { GalleryMeta } from "../../download/gallery-meta";
-import ImageNode, { NodeAction } from "../../img-node";
+import ImageNode from "../../img-node";
 import { Chapter } from "../../page-fetcher";
 import { evLog } from "../../utils/ev-log";
 import { GM_XHR, simpleFetch } from "../../utils/query";
 import { transactionId, uuid } from "../../utils/random";
 import { ADAPTER } from "../adapt";
 import { BaseMatcher, OriginMeta, Result } from "../platform";
+
+import { NodeAction } from "../../utils/node-action";
+import { streamHomeLists, observeListRequests } from "./twitter-lists";
+import { applyTweetState, readTweetState, trackTweetActions, startTweetStateSync, publishTweetState, newestTweetState } from "./twitter-action-state";
+import { performTweetAction } from "./twitter-actions";
+
+observeListRequests();
+if (/^(x|twitter)\.com$/.test(location.hostname)) {
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startTweetStateSync, { once: true });
+  else startTweetStateSync();
+}
 
 type Size = {
   h: number,
@@ -262,6 +273,21 @@ class TwitterHomeForYouAPI implements TwitterAPIClient {
     if (listChapters.length > 0) {
       yield listChapters;
     }
+    const known = new Set(Array.from(this.listAPIs.values(), api => api.listID));
+    let nextID = 100 + this.listAPIs.size;
+    for await (const batch of streamHomeLists(() => createHeader(this.uuid))) {
+      const chapters: Chapter[] = [];
+      for (const list of batch) {
+        if (known.has(list.id)) continue;
+        known.add(list.id);
+        const id = nextID++;
+        const api = new TwitterListsAPI();
+        api.listID = list.id;
+        this.listAPIs.set(id, api);
+        chapters.push(new Chapter(id, list.name, `${location.origin}/i/lists/${list.id}`, list.cover));
+      }
+      if (chapters.length) yield chapters;
+    }
   }
 
   // TODO: now only query 100 lists at once.
@@ -437,14 +463,14 @@ class TwitterMatcher extends BaseMatcher<Item[]> {
     if (!items) throw new Error("warn: cannot find items");
     const list: ImageNode[] = [];
     for (const item of items) {
-      const [mediaList, tweetID, bookmarked, favorited] = checkoutMedias(item);
+      const [mediaList, tweetID] = checkoutMedias(item);
       if (mediaList.length === 0) {
         const user = item.itemContent?.tweet_results?.result?.core?.user_results?.result?.legacy?.screen_name ?? item.itemContent?.tweet_results?.result?.core?.user_results?.result?.core?.screen_name;
         const rest_id = item.itemContent.tweet_results.result.rest_id;
         evLog("error", `cannot found mediaList: ${window.location.origin}/${user}/status/${rest_id}`, item);
         continue;
       }
-      const actions = this.tweetActions(tweetID, bookmarked, favorited);
+      const actions = this.tweetActions(tweetID, item);
       this.postCount++;
       if (ADAPTER.conf.reverseMultipleImagesPost) {
         mediaList.reverse();
@@ -466,27 +492,33 @@ class TwitterMatcher extends BaseMatcher<Item[]> {
     return list;
   }
 
-  private tweetActions(tweetID: string | undefined, bookmarked: boolean, favorited: boolean): NodeAction[] {
-    if (!tweetID) return [];
-    const actionLike = new NodeAction("❤", "like this tweet", async (self, _node, trigger) => {
-      let operation: TweetOperation = self.data === "liked" ? "UnfavoriteTweet" : "FavoriteTweet";
-      await performTweetAction(operation, tweetID, this.uuid);
-      self.data = operation === "FavoriteTweet" ? "liked" : "unknown";
-      self.icon = operation === "FavoriteTweet" ? "Cancel ❤" : "❤";
-      trigger.textContent = self.icon;
-    }, true);
-    actionLike.data = favorited ? "liked" : undefined;
-    actionLike.icon = favorited ? "Cancel ❤" : "❤";
-    const actionBookmark = new NodeAction("🔖", "bookmark this tweet", async (self, _node, trigger) => {
-      let operation: TweetOperation = self.data === "bookmarked" ? "DeleteBookmark" : "CreateBookmark";
-      await performTweetAction(operation, tweetID, this.uuid);
-      self.data = operation === "CreateBookmark" ? "bookmarked" : "unknown";
-      self.icon = operation === "CreateBookmark" ? "Del 🔖" : "🔖";
-      trigger.textContent = self.icon;
-    }, true);
-    actionBookmark.data = bookmarked ? "bookmarked" : undefined;
-    actionBookmark.icon = bookmarked ? "Del 🔖" : "🔖";
-    return [actionLike, actionBookmark];
+  private actionsByTweet = new Map<string, NodeAction[]>();
+
+  private tweetActions(tweetID: string | undefined, item: Item): NodeAction[] {
+    if (tweetID && this.actionsByTweet.has(tweetID)) return this.actionsByTweet.get(tweetID)!;
+    let actionLike: NodeAction | undefined;
+    let actionBookmark: NodeAction | undefined;
+    if (tweetID) {
+      actionLike = new NodeAction("♥", "like this tweet", async () => {
+        const target = !(newestTweetState(tweetID).liked ?? actionLike!.done);
+        await performTweetAction(target ? "FavoriteTweet" : "UnfavoriteTweet", tweetID, () => createHeader(this.uuid));
+        publishTweetState(tweetID, { liked: target });
+        return target;
+      }, true);
+      actionLike.id = "x-toggle-like";
+      actionBookmark = new NodeAction("🔖", "bookmark this tweet", async () => {
+        const target = !(newestTweetState(tweetID).bookmarked ?? actionBookmark!.done);
+        await performTweetAction(target ? "CreateBookmark" : "DeleteBookmark", tweetID, () => createHeader(this.uuid));
+        publishTweetState(tweetID, { bookmarked: target });
+        return target;
+      }, true);
+      actionBookmark.id = "x-toggle-bookmark";
+      const actions = { like: actionLike, bookmark: actionBookmark };
+      applyTweetState(actions, readTweetState(item, tweetID));
+      trackTweetActions(tweetID, actions);
+      this.actionsByTweet.set(tweetID, [actionLike, actionBookmark]);
+    }
+    return [actionLike, actionBookmark].filter((action): action is NodeAction => action !== undefined);
   }
 
   private mediaNode(media: Media, index: number, actions: NodeAction[]) {
@@ -643,7 +675,7 @@ function tweetLegacies(item: Item): Legacy[] {
     .filter((legacy): legacy is Legacy => !!legacy);
 }
 
-function checkoutMedias(item: Item): [Media[], string | undefined, boolean, boolean] {
+function checkoutMedias(item: Item): [Media[], string | undefined] {
   const legacies = tweetLegacies(item);
 
   const medias: Media[] = [];
@@ -656,83 +688,9 @@ function checkoutMedias(item: Item): [Media[], string | undefined, boolean, bool
 
   // Prefer the innermost (retweeted/quoted) tweet id, matching the order of the original ?? chain.
   const tweetID = legacies.findLast(legacy => legacy.id_str != null)?.id_str;
-  const bookmarked = legacies.some(legacy => legacy.bookmarked);
-  const favorited = legacies.some(legacy => legacy.favorited);
-
-  return [medias, tweetID, bookmarked, favorited];
+  return [medias, tweetID];
 }
 
-
-export async function refreshActionsQueryId(): Promise<Record<string, string>> {
-  const urls = [...Array.from(document.scripts).map(script => script.src),
-  ...performance.getEntriesByType("resource").map(entry => entry.name)];
-  const url = urls.find(url => /^https:\/\/abs\.twimg\.com\/responsive-web\/client-web[^/]*\/main\.[\w]+\.js$/.test(url));
-  if (!url) throw new Error("can not find responsive-web/client-web/main.js url");
-  const mainJsRaw = await simpleFetch(url, "text");
-  const definitions = mainJsRaw.matchAll(/queryId\s*:\s*["']([\w-]+)["']\s*,\s*operationName\s*:\s*["'](FavoriteTweet|UnfavoriteTweet|CreateBookmark|DeleteBookmark)["']/g);
-  const queryIdMap: Record<string, string> = {};
-  for (const definition of definitions) {
-    const operation = definition[2];
-    const queryId = definition[1];
-    queryIdMap[operation] = queryId;
-  }
-  if (Object.keys(queryIdMap).length === 0) throw new Error("can not match queryId and operationName from main.js");
-  window.localStorage.setItem("x-operation-queryIds", JSON.stringify(queryIdMap));
-  return queryIdMap;
-}
-
-export type TweetOperation = "FavoriteTweet" | "UnfavoriteTweet" | "CreateBookmark" | "DeleteBookmark";
-
-let xOperationQueryIds: Record<string, string> | undefined = undefined;
-
-// TODO: extract other operations queryId, e.g. Like, HomeTimeline, HomeLatestTimeLine 
-function getQueryIdsByLocalStorage(): Record<string, string> {
-  const raw = window.localStorage.getItem("x-operation-queryIds");
-  if (raw) {
-    try {
-      return JSON.parse(raw);
-    } catch (_err) {
-      evLog("error", "parse [x-operation-queryIds] error, got raw from localstorage: " + raw);
-    }
-  }
-  return {
-    "FavoriteTweet": "lI07N6Otwv1PhnEgXILM7A",
-    "UnfavoriteTweet": "ZYKSe-w7KEslx3JhSIk5LA",
-    "CreateBookmark": "aoDbu3RHznuiSkQ9aNM67Q",
-    "DeleteBookmark": "Wlmlj2-xzyS1GN3a6cj-mQ",
-  };
-}
-
-async function getQueryId(operation: TweetOperation, refresh: boolean = false): Promise<string> {
-  if (xOperationQueryIds === undefined) {
-    xOperationQueryIds = getQueryIdsByLocalStorage();
-  }
-  if (refresh) {
-    xOperationQueryIds = await refreshActionsQueryId();
-  }
-  if (!xOperationQueryIds[operation]) throw new Error(`cannot get queryId for operation [${operation}]`);
-  return xOperationQueryIds[operation];
-}
-
-export async function performTweetAction(operation: TweetOperation, tweetID: string, uuid: string) {
-  let queryId = await getQueryId(operation);
-  try {
-    await sendAction(queryId, operation, tweetID, uuid);
-  } catch (error) {
-    if (!(error instanceof Error) || error.message !== "X action HTTP 404") throw error;
-    queryId = await getQueryId(operation, true);
-    await sendAction(queryId, operation, tweetID, uuid);
-  }
-}
-
-async function sendAction(queryId: string, operation: TweetOperation, tweetID: string, uuid: string) {
-  await window.fetch(`https://x.com/i/api/graphql/${queryId}/${operation}`, {
-    "headers": createHeader(uuid),
-    "body": "{\"variables\":{\"tweet_id\":\"" + tweetID + "\"},\"queryId\":\"" + queryId + "\"}",
-    "method": "POST",
-    "mode": "cors",
-  });
-}
 
 ADAPTER.addSetup({
   name: "Twitter | X",

@@ -1,3 +1,4 @@
+import { focusReaderDialog } from "../utils/reader-focus";
 import { i18n } from "../utils/i18n";
 
 export default function createHelpPanel(root: HTMLElement, onclose?: () => void) {
@@ -25,5 +26,6 @@ export default function createHelpPanel(root: HTMLElement, onclose?: () => void)
     }
   });
   root.appendChild(fullPanel);
+  focusReaderDialog(fullPanel, close);
   fullPanel.querySelector(".ehvp-custom-panel-close")!.addEventListener("click", close);
 }
